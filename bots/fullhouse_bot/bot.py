@@ -46,11 +46,19 @@ def _position(state, opponents, *, preflop):
 
 def _aggression(state, opponents):
     stats = {p["bot_id"]: [2, 10] for p in opponents}
-    for entry in state.get("match_action_log", ()):
-        if entry.get("bot_id") in stats and entry.get("action") in CHOICES:
-            stat = stats[entry["bot_id"]]
-            stat[0] += entry["action"] in AGGRESSIVE
-            stat[1] += 1
+    history = state.get("match_action_log")
+    if isinstance(history, (list, tuple)):
+        for entry in history:
+            if not isinstance(entry, dict):
+                continue
+            bot_id, action = entry.get("bot_id"), entry.get("action")
+            if not isinstance(bot_id, str) or not isinstance(action, str):
+                continue
+            action = action.strip().lower()
+            if bot_id in stats and action in CHOICES:
+                stat = stats[bot_id]
+                stat[0] += action in AGGRESSIVE
+                stat[1] += 1
     return {p["seat"]: stats[p["bot_id"]][0] / stats[p["bot_id"]][1] for p in opponents}
 
 

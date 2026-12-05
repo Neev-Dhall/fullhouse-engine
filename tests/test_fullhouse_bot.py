@@ -40,6 +40,20 @@ def test_safe_fallback(monkeypatch, can_check, action):
     assert bot.decide({"type": "action_request", "can_check": can_check}) == {"action": action}
 
 
+def test_ignores_malformed_opponent_history():
+    state = PokerEngine("history", ["a", "b"], dealer_seat=0, seed=1).start_hand()
+    state["your_cards"] = ["As", "Ad"]
+    state["match_action_log"] = [
+        None,
+        {"bot_id": "b", "action": ["raise"]},
+        {"bot_id": "b", "action": {"action": "raise"}},
+        {"bot_id": ["b"], "action": "raise"},
+        {"bot_id": "b", "action": " Raise "},
+    ]
+    assert bot._aggression(state, [state["players"][1]]) == {1: 3 / 11}
+    assert bot.decide(state)["action"] == "raise"
+
+
 def test_position_uses_blinds_instead_of_absolute_seat():
     engine = PokerEngine("position", ["a", "b", "c", "d", "e", "f"], dealer_seat=4, seed=1)
     state = engine.start_hand()
