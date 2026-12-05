@@ -101,3 +101,17 @@ def test_equity_splits_a_shared_nut_board_multiway():
     assert bot._equity(
         ["2c", "3d"], ["As", "Ks", "Qs", "Js", "Ts"], [0, 0, 0], Random(1)
     ) == 0.25
+
+
+@pytest.mark.parametrize(("board", "weak", "strong"), [
+    (["As", "Ad", "Ah"], ["2c", "3d"], ["Kc", "Kd"]),
+    (["As", "Ad", "Ah", "Kd", "Ks"], ["2c", "3d"], ["Ac", "3c"]),
+    (["As", "Ad", "Ah", "Ac"], ["2c", "3d"], ["Kc", "3c"]),
+    (["2s", "4s", "6s", "8s", "Ts"], ["2c", "3d"], ["As", "3c"]),
+])
+def test_range_weight_rewards_improving_a_strong_board(board, weak, strong):
+    ranks = {bot.RANK[c] for c in board}
+    score = bot.eval7.evaluate([bot.CARDS[c] for c in board])
+    weak_weight = bot._made_weight(weak, board, ranks, score)
+    strong_weight = bot._made_weight(strong, board, ranks, score)
+    assert weak_weight < strong_weight

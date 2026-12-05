@@ -140,11 +140,17 @@ def _range_pressure(state, opponent, style):
     return 0.15
 
 
-def _made_weight(hole, board, board_ranks):
+def _made_weight(hole, board, board_ranks, board_score):
     score = eval7.evaluate([CARDS[c] for c in (*hole, *board)])
     category = score >> 24
     first, second = map(RANK.__getitem__, hole)
-    if category >= 3 or (category == 2 and (first in board_ranks or second in board_ranks or first == second)):
+    if category >= 3:
+        if category > (board_score >> 24):
+            return 1.0
+        if score <= board_score:
+            return 0.20
+        return 0.65 if len(board) == 5 else 0.20 + 0.45 * (max(first, second) - 2) / 12
+    if category == 2 and (first in board_ranks or second in board_ranks or first == second):
         return 1.0
     high = max(board_ranks)
     if (first == second and first > high) or high in (first, second):
@@ -163,6 +169,7 @@ def _equity(hole, board, pressures, rng):
     missing = 5 - len(board)
     hero = [CARDS[c] for c in (*hole, *board)]
     community = [CARDS[c] for c in board]
+    board_score = eval7.evaluate(community)
     trials = 512 if len(pressures) <= 2 else 384
     share = 0.0
     for _ in range(trials):
@@ -173,7 +180,7 @@ def _equity(hole, board, pressures, rng):
                 pair = rng.sample(available, 2)
                 if attempt == 3 or pressure == 0:
                     break
-                weight = _made_weight(pair, board, board_ranks)
+                weight = _made_weight(pair, board, board_ranks, board_score)
                 if rng.random() < 1 - pressure * (1 - weight):
                     break
             hands.append(pair)
