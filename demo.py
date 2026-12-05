@@ -32,6 +32,7 @@ BOT_PATHS = {
 state = {
     "log":        [],   # event log (SSE stream)
     "standings":  [],   # current leaderboard
+    "results":    [],   # per-match {bot_id, bot_path, chip_delta} behind the leaderboard
     "hands":      [],   # last match hand history
     "running":    False,
     "round":      0,
@@ -348,10 +349,8 @@ def run_single_match():
     for bid, delta in result["chip_delta"].items():
         all_results.append({"bot_id": bid, "bot_path": BOT_PATHS.get(bid,""), "chip_delta": delta})
 
-    prev = {s["bot_id"]: s for s in state["standings"]}
-    new_standings = compute_standings(
-        [{**s, "chip_delta": s["cumulative_delta"]} for s in state["standings"]] + all_results
-    )
+    state["results"] = state["results"] + all_results
+    new_standings = compute_standings(state["results"])
     state["standings"] = new_standings
 
     # Log results
@@ -407,6 +406,7 @@ def run_tournament():
                 emit(f"    {bid:22s} {sign}{delta:,}", kind)
 
     final_standings = compute_standings(all_results)
+    state["results"] = all_results
     state["standings"] = final_standings
 
     finalists = select_finalists(final_standings, n=3)
