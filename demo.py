@@ -204,6 +204,7 @@ async function runTournament() {
     const res = await fetch('/run/tournament', { method: 'POST' });
     const data = await res.json();
     updateBoard(data.standings);
+    updateReplay(data.hands);
     document.getElementById('round-label').textContent =
       `Round ${data.round} complete — ${data.finalists} finalists selected`;
   } catch (err) {
@@ -393,6 +394,7 @@ def run_tournament():
             emit(f"  Table {t_idx+1}: {', '.join(bot_paths_for_match.keys())}", "dim")
 
             result = run_match(match_id, bot_paths_for_match, n_hands=150)
+            state["hands"] = result.get("hands", [])
 
             for bid, delta in result["chip_delta"].items():
                 all_results.append({
