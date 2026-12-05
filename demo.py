@@ -35,6 +35,8 @@ state = {
     "hands":      [],   # last match hand history
     "running":    False,
     "round":      0,
+    "finalists":  0,
+    "log_start":  0,    # index of first log entry still shown after a clear
 }
 
 log_lock = threading.Lock()
@@ -67,7 +69,7 @@ body { background: #080c08; color: #00ff41; font-family: 'Share Tech Mono', 'Cou
 h2 { font-size: 12px; letter-spacing: 3px; color: #00cc33; margin-bottom: 12px; text-transform: uppercase; }
 
 /* Log */
-#log { flex: 1; overflow-y: auto; font-size: 12px; line-height: 1.8; }
+#log { flex: 1; min-height: 0; max-height: 60vh; overflow-y: auto; font-size: 12px; line-height: 1.8; }
 #log div { padding: 1px 0; }
 .info  { color: #00ff41; }
 .win   { color: #00ffcc; }
@@ -168,6 +170,7 @@ function addLog(msg, kind='info') {
 
 function clearLog() {
   document.getElementById('log').innerHTML = '';
+  fetch('/log/clear', { method: 'POST' });
 }
 
 function setRunning(v) {
@@ -242,7 +245,7 @@ function updateReplay(hands) {
   // Show all hands (newest first) — inner #replay scrolls via max-height + overflow-y
   const show = hands.slice().reverse();
   show.forEach(h => {
-    const r = h.result;
+    const r = h;
     const winner = r.winners?.map(w => w.bot_id).join(', ') || '?';
     const community = r.community_cards?.join(' ') || '—';
     const actions = (r.action_log || [])
@@ -261,6 +264,21 @@ function updateReplay(hands) {
     el.innerHTML += html;
   });
 }
+
+async function loadState() {
+  try {
+    const res = await fetch('/state');
+    const data = await res.json();
+    if (data.standings && data.standings.length) updateBoard(data.standings);
+    updateReplay(data.hands);
+    if (data.round && data.finalists)
+      document.getElementById('round-label').textContent =
+        `Round ${data.round} complete — ${data.finalists} finalists selected`;
+  } catch (err) {
+    addLog('failed to load state: ' + (err && err.message ? err.message : err), 'err');
+  }
+}
+loadState();
 </script>
 </body>
 </html>"""
@@ -278,7 +296,8 @@ def index():
 def stream():
     """SSE endpoint — pushes log events to the browser in real time."""
     def generate():
-        last = 0
+        with log_lock:
+            last = state["log_start"]
         while True:
             with log_lock:
                 new = state["log"][last:]
@@ -288,6 +307,25 @@ def stream():
             time.sleep(0.2)
     return Response(generate(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.route("/log/clear", methods=["POST"])
+def clear_log():
+    """Hide existing log entries from streams opened after this point."""
+    with log_lock:
+        state["log_start"] = len(state["log"])
+    return jsonify({"ok": True})
+
+
+@app.route("/state")
+def get_state():
+    """Current standings and last match hands, so a reloaded page can restore them."""
+    return jsonify({
+        "standings": state["standings"],
+        "hands":     state["hands"],
+        "round":     state["round"],
+        "finalists": state["finalists"],
+    })
 
 
 @app.route("/run/match", methods=["POST"])
@@ -370,6 +408,7 @@ def run_tournament():
     state["standings"] = final_standings
 
     finalists = select_finalists(final_standings, n=3)
+    state["finalists"] = len(finalists)
     emit("=== FINALISTS ===", "bold")
     for i, f in enumerate(finalists):
         emit(f"  #{i+1} {f['bot_id']}  ({f['cumulative_delta']:+,})", "win")
