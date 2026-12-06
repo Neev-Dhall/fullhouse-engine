@@ -57,13 +57,13 @@ def test_ignores_malformed_opponent_history():
 def test_position_uses_blinds_instead_of_absolute_seat():
     engine = PokerEngine("position", ["a", "b", "c", "d", "e", "f"], dealer_seat=4, seed=1)
     state = engine.start_hand()
-    state["your_cards"] = ["Kc", "9d"]
+    state["your_cards"] = ["Jc", "6d"]
     assert state["seat_to_act"] == 1
     assert bot.decide(state) == {"action": "fold"}
     for _ in range(3):
         state = engine.apply_action(state["seat_to_act"], {"action": "fold"})
     assert state["seat_to_act"] == 4
-    state["your_cards"] = ["Kc", "9d"]
+    state["your_cards"] = ["Jc", "6d"]
     action = bot.decide(state)
     assert action["action"] == "raise"
     assert state["min_raise_to"] <= action["amount"] < state["your_stack"]
