@@ -91,9 +91,9 @@ def _preflop(state, opponents, styles):
     owed = state["amount_owed"]
     bet = state["current_bet"]
     if not raises:
-        open_threshold = 15.2 - 2.3 * position - (1.0 if len(opponents) == 1 else 0)
+        open_threshold = 11.8 - 2.3 * position - (1.0 if len(opponents) == 1 else 0)
         if strength >= open_threshold:
-            return _raise_to(state, opponents, BIG_BLIND * (2.6 + 0.85 * limpers))
+            return _raise_to(state, opponents, BIG_BLIND * (2.2 + 0.85 * limpers))
         if not owed:
             return {"action": "check"}
         if owed <= BIG_BLIND / 2 and strength >= 10.0 + 0.4 * limpers:
