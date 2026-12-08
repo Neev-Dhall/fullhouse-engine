@@ -414,14 +414,18 @@ def equity_multiway(hero_cards, board_cards, vrange, k, iters, t0, rng):
         full_board = list(board_cards) + deck[:need]
         hs = ev(list(hero_cards) + full_board)
         best_opp = 0
+        tied_opp = 0
         for oh in opp_hands:
             os_ = ev(list(oh) + full_board)
             if os_ > best_opp:
                 best_opp = os_
+                tied_opp = 1
+            elif os_ == best_opp:
+                tied_opp += 1
         if hs > best_opp:
             win += 1.0
         elif hs == best_opp:
-            win += 0.5
+            win += 1.0 / (1 + tied_opp)
         done += 1
     if done == 0:
         return None
@@ -506,7 +510,7 @@ def action_aware_equity(hero_cards, board_cards, vrange, bluff_w, draw_w, t0, rn
         return None
     remaining = [c for c in FULL_DECK if str(c) not in dead]
     if len(board_cards) == 3 and len(combos) > 34:
-        combos = combos[:34]
+        combos = rng.sample(combos, 34)
     wsum = 0.0
     esum = 0.0
     for combo in combos:
@@ -677,13 +681,17 @@ def parse(state):
     raises = 0
     limpers = 0
     seen_raise = False
+    price = 0
     for e in log:
         a = e.get("action")
-        if c.street == "preflop" or True:
-            pass
-        if a in ("raise", "all_in"):
-            raises += 1
-            seen_raise = True
+        amt = e.get("amount", 0) or 0
+        if a in ("small_blind", "big_blind"):
+            price = max(price, amt)
+        elif a in ("raise", "all_in"):
+            if amt > price:
+                raises += 1
+                price = amt
+                seen_raise = True
         elif a == "call" and not seen_raise:
             limpers += 1
     c.preflop_raises = raises
@@ -820,7 +828,7 @@ def required_equity(c, commit_chips, category, strong_draw, dangerous=False, wea
     hand strength. Nutted hands get almost no margin; marginal made hands the
     full margin."""
     pot_won = c.pot + commit_chips
-    be = commit_chips / (pot_won + commit_chips) if pot_won > 0 else 0.5
+    be = commit_chips / pot_won if pot_won > 0 else 0.5
     eff = max(1, c.eff_stack)
     frac = min(1.0, commit_chips / eff)
     if frac <= COMMIT_FRAC:
@@ -1177,7 +1185,7 @@ def facing_bet(c, t0, rng, has_draw, strong_draw, category):
     weak_two_pair = (category == HC_TWOPAIR and not is_top_two_pair(c.hero, c.board))
     if getattr(c, "scary_board", False) and category == HC_TWOPAIR:
         weak_two_pair = True
-    polarized = (c.i_aggressed or c.got_raised) and not (c.maniac or c.foldy)
+    polarized = c.got_raised and not (c.maniac or c.foldy)
 
     if polarized:
         # postflop re-raises in this value-heavy field are near-nutted,
@@ -1353,7 +1361,12 @@ def betting(c, t0, rng, has_draw, strong_draw, category):
         if c.street == "river" and not (sticky or c.foldy):
             size = min(size + 0.08, 1.0)
         bj = bet_frac(c, size)
-        bc = _commit_chips(c, bj.get("amount", c.max_total)) if bj.get("action") == "raise" else 0
+        if bj.get("action") == "raise":
+            bc = _commit_chips(c, bj.get("amount", c.max_total))
+        elif bj.get("action") == "all_in":
+            bc = _commit_chips(c, c.max_total)
+        else:
+            bc = 0
         if (category <= HC_TOPPAIR and eq < 0.74 and bc > COMMIT_FRAC * max(1, c.eff_stack)):
             bj = bet_frac(c, min(size, 0.4))
         return bj
