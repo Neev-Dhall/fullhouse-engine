@@ -129,3 +129,11 @@ def test_decide_is_deterministic_per_situation():
     first = bot.decide(dict(state, hand_id="h1"))
     second = bot.decide(dict(state, hand_id="h1"))
     assert first == second
+
+
+def test_calls_oversized_bet_with_guaranteed_chop():
+    # villain bets 3000 into 400 but the bot has only 100 left: the call costs
+    # 100 and the unmatched 2900 is never contested, so a guaranteed chop is a
+    # profitable call even though the nominal price is huge
+    state = _river(["2c", "3d"], ["5s", "6h", "7d", "8c", "9h"], stack=100, bet=3000, pot=3400)
+    assert bot.decide(state) == {"action": "call"}

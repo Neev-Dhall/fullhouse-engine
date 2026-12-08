@@ -621,6 +621,15 @@ def parse(state):
     c.my_bet = int(state.get("your_bet_this_street", 0))
     c.my_seat = state.get("seat_to_act", 0)
     c.max_total = c.my_stack + c.my_bet
+    # Oversized-bet normalization: when the opponent's bet exceeds our stack,
+    # calling costs only our stack and the unmatched part of their bet is
+    # returned to them — it is never contested. Normalize pot/owed to the
+    # contestable amounts so every downstream pot-odds and commitment
+    # calculation prices the real decision rather than the nominal wager.
+    c.oversized_bet = 0 < c.my_stack < c.owed
+    if c.oversized_bet:
+        c.pot = max(0, c.pot - (c.owed - c.my_stack))
+        c.owed = c.my_stack
     c.hero = list(state.get("your_cards", []))
     c.hero_e7 = [CARDS[x] for x in c.hero]
     c.board = list(state.get("community_cards", []))
@@ -1185,7 +1194,7 @@ def facing_bet(c, t0, rng, has_draw, strong_draw, category):
     weak_two_pair = (category == HC_TWOPAIR and not is_top_two_pair(c.hero, c.board))
     if getattr(c, "scary_board", False) and category == HC_TWOPAIR:
         weak_two_pair = True
-    polarized = c.got_raised and not (c.maniac or c.foldy)
+    polarized = (c.got_raised or getattr(c, 'oversized_bet', False)) and not (c.maniac or c.foldy)
 
     if polarized:
         # postflop re-raises in this value-heavy field are near-nutted,
