@@ -1,4 +1,6 @@
-"""Position-aware NLHE bot: range-based equity, opponent archetypes, and
+"""VTRAP variant — trap-heavy: slowplays strong hands to induce.
+
+Position-aware NLHE bot: range-based equity, opponent archetypes, and
 commitment-disciplined pot management.
 
 Design notes
@@ -62,7 +64,7 @@ ONEPAIR_COMMIT_CAP = 0.18    # never commit more than this fraction of eff stack
 
 # Value/bluff tuning
 VALUE_TH = 0.60
-RAISE_TH = 0.70
+RAISE_TH = 0.74
 CBET_SIZE = 0.42
 BLUFF_FREQ_HU = 0.60
 BLUFF_FREQ_MW = 0.22
@@ -1391,7 +1393,7 @@ def facing_bet(c, t0, rng, has_draw, strong_draw, category):
             and eq < 0.82):
         return check_or_call(c)  # pot control with dominated-able strength
     if can_value_raise and not facing_allin:
-        if c.maniac and c.street == "flop" and eq < 0.85 and category < HC_TRIPS:
+        if c.street == "flop" and eq < 0.92 and category < HC_TRIPS and rng.random() < (0.75 if c.maniac else 0.45):
             return check_or_call(c)  # trap
         if c.station or c.pot_odds_caller:
             size = 0.85 if c.street == "river" else 0.75
