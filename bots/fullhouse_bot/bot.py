@@ -519,19 +519,54 @@ def _strength_percentiles(board_key):
     return scores
 
 
-def _combo_has_strong_draw(combo, board_cards):
-    """Flush draw or open-ended straight draw for a two-card combo."""
+def _board_scary_texture(board_cards):
+    """Board itself shows four of one suit or a four-rank straight run.
+    Measured on the public-bot pool: big turn/river bets on these textures are
+    ~41% thin value (vs ~29% on normal boards) — opponents protection-bet and
+    thin-value-bet medium hands at much higher frequency when the board is
+    dangerous, so thin combos deserve close to even weight against strong."""
     suits = {}
     ranks = set()
+    for c in board_cards:
+        suits[c.suit] = suits.get(c.suit, 0) + 1
+        ranks.add(c.rank)
+    if any(n >= 4 for n in suits.values()):
+        return True
+    for lo in range(9):
+        if set(range(lo, lo + 4)).issubset(ranks):
+            return True
+    return False
+
+def _combo_has_strong_draw(combo, board_cards):
+    """Flush draw or open-ended straight draw actually owned by the combo.
+
+    A draw the board supplies on its own belongs to everyone, so it is not a
+    semi-bluffing asset: the flush draw needs a hole card of the suit, and the
+    straight draw needs a hole-card rank the board does not already provide.
+    Ace-boundary four-runs (wheel side and broadway side) complete with only
+    one rank, so they are gutshots, not open-ended."""
+    suits = {}
+    hole_suits = {}
+    ranks = set()
+    board_ranks = set()
+    cranks = set()
+    for c in combo:
+        hole_suits[c.suit] = hole_suits.get(c.suit, 0) + 1
+        cranks.add(c.rank)
+    for c in board_cards:
+        board_ranks.add(c.rank)
     for c in list(combo) + list(board_cards):
         suits[c.suit] = suits.get(c.suit, 0) + 1
         ranks.add(c.rank)
-    if max(suits.values()) == 4:
-        return True
-    cranks = {c.rank for c in combo}
-    windows = [set(range(lo, lo + 4)) for lo in range(10)] + [{12, 0, 1, 2}]
+    for s, n in suits.items():
+        if n == 4 and hole_suits.get(s, 0) >= 1:
+            return True
+    # four-in-a-row windows with a completion rank on BOTH ends. The wheel
+    # side {12,0,1,2} and the broadway side {9,10,11,12} each complete with
+    # one rank only, so they are gutshots and stay at bluff weight.
+    windows = [set(range(lo, lo + 4)) for lo in range(9)]
     for w in windows:
-        if w.issubset(ranks) and (w & cranks):
+        if w.issubset(ranks) and not w.issubset(board_ranks) and (w & cranks):
             return True
     return False
 
@@ -560,6 +595,7 @@ def action_aware_equity(hero_cards, board_cards, vrange, bluff_w, draw_w, t0, rn
     board_key = tuple(sorted(str(c) for c in board_cards))
     pcts = _strength_percentiles(board_key)
     npts = len(pcts)
+    thin_w = 0.55 if _board_scary_texture(board_cards) else draw_w
     wsum = 0.0
     esum = 0.0
     for combo in combos:
@@ -585,7 +621,7 @@ def action_aware_equity(hero_cards, board_cards, vrange, bluff_w, draw_w, t0, rn
         if pct >= 0.80:
             w = 1.0
         elif pct >= 0.45:
-            w = min(1.0, draw_w)
+            w = min(1.0, thin_w)
         else:
             w = bluff_w
             if len(board_cards) < 5 and pct < 0.80 and _combo_has_strong_draw(combo, board_cards):

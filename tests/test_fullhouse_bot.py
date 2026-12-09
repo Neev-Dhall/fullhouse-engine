@@ -137,3 +137,22 @@ def test_calls_oversized_bet_with_guaranteed_chop():
     # profitable call even though the nominal price is huge
     state = _river(["2c", "3d"], ["5s", "6h", "7d", "8c", "9h"], stack=100, bet=3000, pot=3400)
     assert bot.decide(state) == {"action": "call"}
+
+
+def test_strong_draw_requires_hole_ownership():
+    """Draws the board supplies on its own belong to everyone: they are not
+    semi-bluffing assets for the opponent (Devin Review on PR #4)."""
+    import eval7
+    c = lambda ss: [eval7.Card(s) for s in ss]
+    f = bot._combo_has_strong_draw
+    # board-only flush draw: four clubs on the board, none in the hole
+    assert not f(c(["Ah", "Qd"]), c(["Kc", "8c", "4c", "2c"]))
+    # real flush draw: hole card of the suit
+    assert f(c(["Ac", "Qd"]), c(["Kc", "8c", "4c", "2d"]))
+    # board-owned straight run shared by everyone
+    assert not f(c(["2c", "2d"]), c(["5h", "6c", "7d", "8s"]))
+    # ace-boundary four-runs complete with one rank only: gutshots, not strong draws
+    assert not f(c(["As", "6s"]), c(["Ks", "4c", "3d", "2h"]))
+    # positive controls: two-ended straight draws the hole cards contribute to
+    assert f(c(["4s", "5d"]), c(["6h", "7c", "Qd", "2s"]))
+    assert f(c(["Ts", "9d"]), c(["8h", "7c", "2d", "3s"]))
