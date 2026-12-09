@@ -493,16 +493,62 @@ def _combo_eq_exact(hero_cards, board_cards, combo, remaining, rng, t0):
     return (wins + ties / 2.0) / max(1, n)
 
 
+_PCT_CACHE = {}
+
+
+def _strength_percentiles(board_key):
+    """Sorted eval7 scores of every 2-card combo possible on this board.
+
+    A combo's percentile in this table measures how strong it is *for the
+    board*, which is what actually drives a value-heavy opponent's decision
+    to bet or raise big — opponents do not know hero's cards, so their value
+    threshold cannot depend on them."""
+    scores = _PCT_CACHE.get(board_key)
+    if scores is None:
+        board = [CARDS[s] for s in board_key]
+        rest = [c for c in FULL_DECK if str(c) not in board_key]
+        out = []
+        for i in range(len(rest)):
+            for j in range(i + 1, len(rest)):
+                out.append(eval7.evaluate([rest[i], rest[j]] + board))
+        out.sort()
+        scores = out
+        if len(_PCT_CACHE) > 60:
+            _PCT_CACHE.clear()
+        _PCT_CACHE[board_key] = scores
+    return scores
+
+
+def _combo_has_strong_draw(combo, board_cards):
+    """Flush draw or open-ended straight draw for a two-card combo."""
+    suits = {}
+    ranks = set()
+    for c in list(combo) + list(board_cards):
+        suits[c.suit] = suits.get(c.suit, 0) + 1
+        ranks.add(c.rank)
+    if max(suits.values()) == 4:
+        return True
+    cranks = {c.rank for c in combo}
+    windows = [set(range(lo, lo + 4)) for lo in range(10)] + [{12, 0, 1, 2}]
+    for w in windows:
+        if w.issubset(ranks) and (w & cranks):
+            return True
+    return False
+
+
 def action_aware_equity(hero_cards, board_cards, vrange, bluff_w, draw_w, t0, rng):
     """Equity against a villain who has shown real strength (raise or big bet).
 
     Raw preset ranges are board-blind: on a paired board they are full of
     medium pairs that would never raise for value, which inflates equity and
     causes dominated stack-offs. Instead, weight each combo by the strength
-    of the action it would plausibly take: combos that beat hero are value
-    (full weight), marginal combos are semi-bluffs (partial), combos hero
-    crushes only reach this spot as bluffs (small weight). This mirrors how a
-    value-heavy population actually constructs raising ranges."""
+    of the action it would plausibly take — and that propensity depends on
+    the combo's strength *relative to the board*, not on whether it beats
+    hero: opponents value-bet thin hands (weak top pairs, middle pairs on
+    dry boards) at high frequency even when hero happens to hold a stronger
+    version. Combos strong for the board get full weight, medium combos get
+    partial thin-value weight, weak combos reach this spot mostly as bluffs
+    (small weight), and strong draws semi-bluff at partial weight."""
     dead = {str(c) for c in hero_cards} | {str(c) for c in board_cards}
     combos = [c for (c, w) in vrange.hands
               if str(c[0]) not in dead and str(c[1]) not in dead]
@@ -511,18 +557,39 @@ def action_aware_equity(hero_cards, board_cards, vrange, bluff_w, draw_w, t0, rn
     remaining = [c for c in FULL_DECK if str(c) not in dead]
     if len(board_cards) == 3 and len(combos) > 34:
         combos = rng.sample(combos, 34)
+    board_key = tuple(sorted(str(c) for c in board_cards))
+    pcts = _strength_percentiles(board_key)
+    npts = len(pcts)
     wsum = 0.0
     esum = 0.0
     for combo in combos:
         if (_now() - t0) > TIME_BUDGET:
             break
         eqc = _combo_eq_exact(hero_cards, board_cards, combo, remaining, rng, t0)
-        if eqc < 0.50:
+        score = eval7.evaluate([combo[0], combo[1]] + list(board_cards))
+        lo, hi = 0, npts
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if pcts[mid] < score:
+                lo = mid + 1
+            else:
+                hi = mid
+        # midrank: ties in made-hand strength (common when the board plays)
+        # share one percentile, halfway through the tied mass — otherwise the
+        # whole tied mass collapses to zero and dominated-but-tying combos
+        # vanish from the weighted range
+        hi2 = lo
+        while hi2 < npts and pcts[hi2] == score:
+            hi2 += 1
+        pct = (lo + hi2) / 2.0 / float(npts)
+        if pct >= 0.80:
             w = 1.0
-        elif eqc < 0.75:
-            w = draw_w
+        elif pct >= 0.45:
+            w = min(1.0, draw_w)
         else:
             w = bluff_w
+            if len(board_cards) < 5 and pct < 0.80 and _combo_has_strong_draw(combo, board_cards):
+                w = min(1.0, max(w, draw_w))
         wsum += w
         esum += w * eqc
     if wsum <= 0:
@@ -1219,13 +1286,15 @@ def facing_bet(c, t0, rng, has_draw, strong_draw, category):
     # commitment decision), preset ranges are board-blind and overweight the
     # medium hands that would never take this line — reweight combos by what
     # they would plausibly do.
+    refined = False
     if c.k == 1 and (polarized or req >= 0.28):
         bluff_mult = 2.5 if c.maniac else (0.6 if c.station else 1.0)
         aeq = action_aware_equity(c.hero_e7, c.board_e7, vrange,
-                                  bluff_w=0.08 * bluff_mult, draw_w=0.30 * bluff_mult,
+                                  bluff_w=0.10 * bluff_mult, draw_w=0.28 * bluff_mult,
                                   t0=t0, rng=rng)
         if aeq is not None:
             eq = aeq
+            refined = True
 
     # draws get implied-odds credit
     eff_req = req
@@ -1233,7 +1302,10 @@ def facing_bet(c, t0, rng, has_draw, strong_draw, category):
         eff_req *= 0.78
     elif has_draw and c.spr > 1.3 and c.street != "river":
         eff_req *= 0.88
-    if polarized and not strong_draw:
+    if polarized and not strong_draw and not refined:
+        # premium for polarized spots only when the percentile refinement did
+        # not fire: the refinement already re-weights the range for the
+        # strength of the action, so charging the premium on top double-counts
         eff_req = max(eff_req, req + 0.14)
 
     facing_allin = bool(c.live) and all(p.get("is_all_in") for p in c.live)
