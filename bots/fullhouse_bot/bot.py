@@ -532,7 +532,12 @@ def _board_scary_texture(board_cards):
         ranks.add(c.rank)
     if any(n >= 4 for n in suits.values()):
         return True
-    for lo in range(9):
+    # ace-boundary runs are included here (unlike in open-ended draw
+    # detection): texture danger is about how easily opponents can already
+    # hold the straight, and a single completing rank (5 or T) suffices.
+    if {12, 0, 1, 2}.issubset(ranks):
+        return True
+    for lo in range(10):
         if set(range(lo, lo + 4)).issubset(ranks):
             return True
     return False

@@ -156,3 +156,18 @@ def test_strong_draw_requires_hole_ownership():
     # positive controls: two-ended straight draws the hole cards contribute to
     assert f(c(["4s", "5d"]), c(["6h", "7c", "Qd", "2s"]))
     assert f(c(["Ts", "9d"]), c(["8h", "7c", "2d", "3s"]))
+
+
+def test_scary_texture_includes_ace_boundary_runs():
+    """A-2-3-4 and J-Q-K-A boards are dangerous textures even though the
+    straight completes with one rank only — texture is about how easily
+    opponents can already hold it (Devin Review on PR #4). Mixed suits so
+    the flush check cannot mask a regression."""
+    import eval7
+    c = lambda ss: [eval7.Card(s) for s in ss]
+    f = bot._board_scary_texture
+    assert f(c(["Ah", "2d", "3c", "4s"]))
+    assert f(c(["Jh", "Qd", "Kc", "As"]))
+    assert f(c(["5h", "6d", "7c", "8s"]))
+    assert not f(c(["Ah", "2d", "3c", "5s"]))
+    assert not f(c(["Th", "Qd", "Kc", "As"]))
