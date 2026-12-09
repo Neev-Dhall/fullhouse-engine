@@ -33,12 +33,20 @@ def table(seed, hero_path, extra_pool):
     ]
     rotation = [(name, os.path.join(REPO_BOTS, name)) for name in REFERENCE_ROTATION]
     if extra_pool:
+        reserved = {n for n, _ in rotation} | {"HERO", "reader", "aggro", "rock"}
         for entry in sorted(os.listdir(extra_pool)):
             p = os.path.join(extra_pool, entry)
-            if os.path.isdir(p) and os.path.isfile(os.path.join(p, "bot.py")):
-                rotation.append((entry, p))
-            elif os.path.isfile(p) and entry.endswith((".py", ".zip")):
-                rotation.append((entry, p))
+            valid = (os.path.isdir(p) and os.path.isfile(os.path.join(p, "bot.py"))) or \
+                    (os.path.isfile(p) and entry.endswith((".py", ".zip")))
+            if not valid:
+                continue
+            # stable, source-qualified ID: the same pool bot keeps the same seat
+            # name across all matches whether or not its namesake plays too
+            name = entry
+            while name in reserved:
+                name = name + "_pool"
+            reserved.add(name)
+            rotation.append((name, p))
     for i in range(2):
         name, path = rotation[(seed * 2 + i) % len(rotation)]
         taken = dict(bots)
