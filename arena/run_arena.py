@@ -31,13 +31,20 @@ def table(seed, hero_path, extra_pool):
         ("aggro", os.path.join(ARENA_BOTS, "aggro")),
         ("rock", os.path.join(ARENA_BOTS, "rock")),
     ]
-    rotation = list(REFERENCE_ROTATION)
+    rotation = [(name, os.path.join(REPO_BOTS, name)) for name in REFERENCE_ROTATION]
     if extra_pool:
-        rotation += sorted(os.listdir(extra_pool))
+        for entry in sorted(os.listdir(extra_pool)):
+            p = os.path.join(extra_pool, entry)
+            if os.path.isdir(p) and os.path.isfile(os.path.join(p, "bot.py")):
+                rotation.append((entry, p))
+            elif os.path.isfile(p) and entry.endswith((".py", ".zip")):
+                rotation.append((entry, p))
     for i in range(2):
-        name = rotation[(seed * 2 + i) % len(rotation)]
-        path = os.path.join(extra_pool, name) if extra_pool and os.path.isdir(os.path.join(extra_pool, name)) else os.path.join(REPO_BOTS, name)
-        bots.append((name if name not in dict(bots) else name + "_2", path))
+        name, path = rotation[(seed * 2 + i) % len(rotation)]
+        taken = dict(bots)
+        while name in taken:
+            name = name + "_x"
+        bots.append((name, path))
     k = seed % len(bots)
     bots = bots[k:] + bots[:k]
     return dict(bots)
