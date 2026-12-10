@@ -183,18 +183,27 @@ def reconstruct_actions(hand):
             "rec": dict(a), "pre_pot_raw": pre_pot, "chips_in": chips,
             "post_pot_raw": pot, "is_aggression": is_agg,
         })
-    # pass 2: infer initial-pot offset from non-blind pot snapshots
-    offsets = []
-    for r in rows:
-        a = r["rec"]
-        if a.get("action") in ("small_blind", "big_blind"):
-            continue
-        snap = a.get("pot") or 0
-        if snap > 0:
-            offsets.append(snap - r["post_pot_raw"])
-        if len(offsets) >= 5:
-            break
-    offset = offsets[0] if offsets and all(o == offsets[0] for o in offsets) else 0
+    # pass 2: infer initial-pot offset from non-blind pot snapshots.
+    # The offset only ever ADDS missing chips (unrecorded forced postings);
+    # a negative consensus means the snapshots are pre-action rather than
+    # post-action, in which case reconstruction already has the right pots
+    # and no correction applies. When both blind postings are recorded the
+    # initial pot is fully accounted for and inference is skipped entirely.
+    blinds_recorded = sum(1 for r in rows if r["rec"].get("action") in ("small_blind", "big_blind"))
+    offset = 0
+    if blinds_recorded < 2:
+        offsets = []
+        for r in rows:
+            a = r["rec"]
+            if a.get("action") in ("small_blind", "big_blind"):
+                continue
+            snap = a.get("pot") or 0
+            if snap > 0:
+                offsets.append(snap - r["post_pot_raw"])
+            if len(offsets) >= 5:
+                break
+        if offsets and all(o == offsets[0] for o in offsets) and offsets[0] > 0:
+            offset = offsets[0]
     # pass 3: emit with corrected pots
     out = []
     for r in rows:
@@ -333,13 +342,14 @@ def fold_to_bigbet(hands):
             if act == "fold":
                 active.discard(bot)
             elif act in ("raise", "all_in") and postflop and a.get("is_aggression"):
-                # any increase of the street wager reprices everyone still
-                # pending: big reraise starts a new pending set; a small one
-                # means remaining players no longer face a big bet at all
+                # a genuinely big reraise is a new decision for everyone still
+                # active, including players who already responded
                 if is_big_bet(a["chips_in"], a["pre_pot"]):
                     pending = set(active) - {bot}
-                else:
-                    pending = set()
+                # a short reraise never reduces the price: players who have not
+                # responded still face at least the original qualifying wager,
+                # so their fold is still a fold to big-bet pressure. They stay
+                # pending; already-responded players are not re-added.
     n = folds + cont
     return {"ftb_bigbet": folds / n if n else 0, "n": n}
 

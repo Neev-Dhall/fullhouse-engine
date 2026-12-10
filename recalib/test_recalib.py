@@ -88,14 +88,15 @@ def test_pipeline_end_to_end():
 def test_repricing_and_allin_edge_cases():
     from recalib.measure import fold_to_bigbet, bigbet_composition, reconstruct_actions
 
-    # small reraise reprices pending players: carol's fold must NOT count
+    # short reraise never reduces the price: carol still faces the qualifying
+    # wager, so her fold counts as a big-bet fold (bob's continuation too)
     h = normalize_hand(["alice", "bob", "carol"], {}, ["2c", "7d", "Jh", "4s", "9c"], [
         act("alice", "flop", "raise", 300, 800),
         act("bob", "flop", "all_in", 320, 1120),
         act("carol", "flop", "fold", 0, 1120),
     ], [], True)
     r = fold_to_bigbet([h])
-    assert r["n"] == 1 and r["ftb_bigbet"] == 0.0, r
+    assert r["n"] == 2 and r["ftb_bigbet"] == 0.5, r
 
     # big reraise re-pends: carol now faces a big bet and her fold counts
     h2 = normalize_hand(["alice", "bob", "carol"], {}, ["2c", "7d", "Jh", "4s", "9c"], [
@@ -127,6 +128,24 @@ def test_repricing_and_allin_edge_cases():
     # pot offset recovery when blinds absent but snapshots consistent
     rec2 = reconstruct_actions(h)
     assert rec2[0]["pre_pot"] == 500 and rec2[1]["pre_pot"] == 800
+
+    # pre-action snapshots must NOT produce a negative "correction":
+    # seven-handed, both blinds recorded, equal limps — offset stays 0
+    preflop = [
+        act("sb", "preflop", "small_blind", 50, 150),
+        act("bb", "preflop", "big_blind", 100, 150),
+    ]
+    for i in range(5):
+        preflop.append(act("limp%d" % i, "preflop", "call", 100, 150 + 100 * (i + 1)))
+    hh = normalize_hand(["sb", "bb"] + ["limp%d" % i for i in range(5)], {},
+                        ["2c", "7d", "Jh", "4s", "9c"], preflop + [
+        act("sb", "preflop", "call", 50, 700),   # engine records chips paid: 100 total - 50 posted
+        act("bb", "preflop", "check", 0, 700),
+    ], [], True)
+    rec3 = reconstruct_actions(hh)
+    blinds_full_pot = 150 + 500 + 50  # blinds + 5 limps + sb completion
+    bb_check = [r for r in rec3 if r["bot"] == "bb" and r["action"] == "check"][0]
+    assert bb_check["pre_pot"] == blinds_full_pot, bb_check
 
     # missing roster: actors still counted
     h5 = normalize_hand([], {}, ["2c", "7d", "Jh", "4s", "9c"], [
