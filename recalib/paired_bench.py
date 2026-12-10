@@ -52,7 +52,12 @@ def lineup(seed, hero_path, pool_dir, names, anchor):
 
 def one(args):
     tag, hero_path, seed, hands, pool_dir, names, anchor = args
-    r = run_match("b_%s_%d" % (tag, seed), lineup(seed, hero_path, pool_dir, names, anchor),
+    # same match id for every variant of a seed: the shipped bot seeds its
+    # decision randomness from hand ids (derived from the match id), so
+    # variant-dependent ids would give each variant different random draws
+    # even at identical decision states, weakening the pairing. Working dirs
+    # are unique per process regardless (tempfile.mkdtemp).
+    r = run_match("b_%d" % seed, lineup(seed, hero_path, pool_dir, names, anchor),
                   n_hands=hands, seed=seed)
     errs = {b: len(e) for b, e in r["bot_errors"].items()}
     return tag, seed, r["chip_delta"], errs, r["n_hands"]

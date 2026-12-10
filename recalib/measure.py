@@ -125,6 +125,49 @@ def _eval_rank(cards):
         return None
 
 
+def reconstruct_actions(hand):
+    """Walk a hand's actions and enrich each with pre-action pot and the
+    chips newly committed by that action.
+
+    Engine-style events record the pot AFTER chips moved and raise amounts as
+    street totals (raise-to), so raw amount/pot ratios are meaningless. The
+    correct values are reconstructed by accumulating: blinds and calls commit
+    their recorded amount; raises commit amount minus what the player already
+    had in on that street. Assumes raise amounts are street totals (engine
+    semantics); exports with incremental raise amounts will produce negative
+    chips_in values, which are clamped and effectively skipped in sizing
+    measurements."""
+    out = []
+    invested = defaultdict(int)
+    pot = 0
+    cur_street = None
+    for a in hand["actions"]:
+        street = a.get("street") or "unknown"
+        if street != cur_street:
+            invested = defaultdict(int)
+            cur_street = street
+        act = a.get("action")
+        amt = a.get("amount") or 0
+        pre_pot = pot
+        chips = 0
+        if act in ("small_blind", "big_blind", "call"):
+            chips = amt
+        elif act in ("raise", "all_in"):
+            chips = max(0, amt - invested.get(a.get("bot"), 0))
+        if a.get("bot"):
+            invested[a["bot"]] += chips
+        pot += chips
+        rec = dict(a)
+        rec["pre_pot"] = pre_pot
+        rec["chips_in"] = chips
+        out.append(rec)
+    return out
+
+
+def is_big_bet(chips_in, pre_pot):
+    return chips_in >= BIGBET_MIN or (pre_pot > 0 and chips_in >= BIGBET_POT_FRAC * pre_pot)
+
+
 def bigbet_composition(hands):
     """At showdown, what did big bettors actually hold?
     Buckets: strong (two pair or better), thin (one pair), weak (ace high or
@@ -147,15 +190,12 @@ def bigbet_composition(hands):
         scary = is_scary_board(board)
         # find bots that made a big bet/raise postflop and showed down
         bettors = set()
-        for a in h["actions"]:
+        for a in reconstruct_actions(h):
             if a["action"] not in ("raise", "all_in"):
                 continue
             if a["street"] in ("preflop", "unknown"):
                 continue
-            pot = a["pot"] or 0
-            amt = a["amount"] or 0
-            big = (pot and amt >= BIGBET_POT_FRAC * pot) or amt >= BIGBET_MIN
-            if big and a["bot"]:
+            if is_big_bet(a["chips_in"], a["pre_pot"]) and a["bot"]:
                 bettors.add(a["bot"])
         for bot in bettors:
             holes = h["holes"].get(bot)
@@ -188,18 +228,21 @@ def bigbet_composition(hands):
 
 
 def sizing_by_street(hands):
-    """Bet/pot ratio distribution per street. Needs pot-before-action data;
-    skipped gracefully where the source format lacks it."""
+    """Opening-bet/pot ratio distribution per street. Only the first bet of
+    each street is measured: raise sizing over a prior bet has no single
+    conventional meaning, while opening sizes are directly comparable."""
     out = defaultdict(list)
     for h in hands:
-        for a in h["actions"]:
-            if a["action"] not in ("raise",):
-                continue
-            if a["street"] in ("preflop", "unknown"):
-                continue
-            pot, amt = a["pot"] or 0, a["amount"] or 0
-            if pot > 0 and 0 < amt < 5 * pot:
-                out[a["street"]].append(amt / pot)
+        bet_this_street = set()
+        for a in reconstruct_actions(h):
+            st_ = a["street"]
+            if a["action"] in ("raise", "all_in") and st_ not in ("preflop", "unknown"):
+                if st_ not in bet_this_street:
+                    pre = a["pre_pot"]
+                    chips = a["chips_in"]
+                    if pre > 0 and 0 < chips < 5 * pre:
+                        out[st_].append(chips / pre)
+                bet_this_street.add(st_)
     res = {}
     for street, v in out.items():
         if len(v) >= 20:
@@ -213,25 +256,40 @@ def sizing_by_street(hands):
 
 
 def fold_to_bigbet(hands):
-    """How often do players fold when facing a big bet? Directly calibrates
-    bluff frequencies."""
+    """How often do players fold when facing a big bet postflop? Directly
+    calibrates bluff frequencies.
+
+    Tracks a pending-response set: every active player other than the bettor
+    owes a response; each fold counts as a fold, each call or reraise as a
+    continuation. A reraise starts a new pending set for everyone else. Only
+    bets passing the size threshold count — small-bet folds do not inform
+    big-bluff calibration."""
     folds = cont = 0
     for h in hands:
-        facing_big = False
-        for a in h["actions"]:
-            act = a["action"]
-            if act in ("raise", "all_in"):
-                pot, amt = a["pot"] or 0, a["amount"] or 0
-                if (pot and amt >= BIGBET_POT_FRAC * pot) or amt >= BIGBET_MIN:
-                    facing_big = True
-                else:
-                    facing_big = True  # any raise still pressures
-            elif act == "fold" and facing_big:
-                folds += 1
-                facing_big = False
-            elif act in ("call",) and facing_big:
-                cont += 1
-                facing_big = False
+        active = set(h["players"])
+        pending = set()
+        cur_street = None
+        for a in reconstruct_actions(h):
+            bot, act = a.get("bot"), a["action"]
+            if not bot or act in ("small_blind",):
+                continue
+            if a["street"] != cur_street:
+                pending = set()
+                cur_street = a["street"]
+            postflop = cur_street not in ("preflop", "unknown")
+            if act == "big_blind":
+                continue
+            if bot in pending:
+                if act == "fold":
+                    folds += 1
+                elif act in ("call", "raise", "all_in"):
+                    cont += 1
+                pending.discard(bot)
+            if act == "fold":
+                active.discard(bot)
+            elif act in ("raise", "all_in") and postflop and is_big_bet(a["chips_in"], a["pre_pot"]):
+                pending = (active - {bot}) | set()
+                pending.discard(bot)
     n = folds + cont
     return {"ftb_bigbet": folds / n if n else 0, "n": n}
 
