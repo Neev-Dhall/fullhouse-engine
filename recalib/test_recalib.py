@@ -85,9 +85,63 @@ def test_pipeline_end_to_end():
     print("end-to-end report ok")
 
 
+def test_repricing_and_allin_edge_cases():
+    from recalib.measure import fold_to_bigbet, bigbet_composition, reconstruct_actions
+
+    # small reraise reprices pending players: carol's fold must NOT count
+    h = normalize_hand(["alice", "bob", "carol"], {}, ["2c", "7d", "Jh", "4s", "9c"], [
+        act("alice", "flop", "raise", 300, 800),
+        act("bob", "flop", "all_in", 320, 1120),
+        act("carol", "flop", "fold", 0, 1120),
+    ], [], True)
+    r = fold_to_bigbet([h])
+    assert r["n"] == 1 and r["ftb_bigbet"] == 0.0, r
+
+    # big reraise re-pends: carol now faces a big bet and her fold counts
+    h2 = normalize_hand(["alice", "bob", "carol"], {}, ["2c", "7d", "Jh", "4s", "9c"], [
+        act("alice", "flop", "raise", 300, 800),
+        act("bob", "flop", "all_in", 800, 1600),
+        act("carol", "flop", "fold", 0, 1600),
+    ], [], True)
+    r2 = fold_to_bigbet([h2])
+    assert r2["n"] == 2 and r2["ftb_bigbet"] == 0.5, r2
+
+    # exact all-in call is not aggression -> not a big bettor
+    h3 = make_hand(
+        [act("alice", "flop", "raise", 300, 500),
+         act("bob", "flop", "all_in", 300, 800)],
+        board=["2c", "2d", "Jh", "Js", "9c"],
+        holes={"alice": ["Ah", "Kh"], "bob": ["2h", "3h"]})
+    rec = reconstruct_actions(h3)
+    assert rec[1]["is_aggression"] is False
+    assert bigbet_composition([h3])["n"] == 1  # only alice
+
+    # all-in raise IS aggression
+    h4 = make_hand(
+        [act("alice", "flop", "raise", 300, 500),
+         act("bob", "flop", "all_in", 800, 1300)],
+        board=["2c", "2d", "Jh", "Js", "9c"],
+        holes={"alice": ["Ah", "Kh"], "bob": ["2h", "3h"]})
+    assert bigbet_composition([h4])["n"] == 2
+
+    # pot offset recovery when blinds absent but snapshots consistent
+    rec2 = reconstruct_actions(h)
+    assert rec2[0]["pre_pot"] == 500 and rec2[1]["pre_pot"] == 800
+
+    # missing roster: actors still counted
+    h5 = normalize_hand([], {}, ["2c", "7d", "Jh", "4s", "9c"], [
+        act("alice", "flop", "raise", 600, 1200),
+        act("bob", "flop", "fold", 0, 1200),
+    ], [], True)
+    r5 = fold_to_bigbet([h5])
+    assert r5["n"] == 1 and r5["ftb_bigbet"] == 1.0, r5
+    print("repricing / all-in / offset / roster edge cases ok")
+
+
 if __name__ == "__main__":
     test_action_frequencies_aggressive_bot()
     test_scary_board_detection()
     test_bigbet_composition()
     test_pipeline_end_to_end()
+    test_repricing_and_allin_edge_cases()
     print("all recalib tests passed")

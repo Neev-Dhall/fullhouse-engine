@@ -126,8 +126,8 @@ def _eval_rank(cards):
 
 
 def reconstruct_actions(hand):
-    """Walk a hand's actions and enrich each with pre-action pot and the
-    chips newly committed by that action.
+    """Walk a hand's actions and enrich each with pre-action pot, the chips
+    newly committed, and whether the action increased the street wager.
 
     Engine-style events record the pot AFTER chips moved and raise amounts as
     street totals (raise-to), so raw amount/pot ratios are meaningless. The
@@ -136,30 +136,72 @@ def reconstruct_actions(hand):
     had in on that street. Assumes raise amounts are street totals (engine
     semantics); exports with incremental raise amounts will produce negative
     chips_in values, which are clamped and effectively skipped in sizing
-    measurements."""
-    out = []
+    measurements.
+
+    Pot offset: if the export omits blind postings, pure reconstruction
+    undercounts the pot. When the events carry reliable pot snapshots
+    (post-action, engine style), the implied initial pot is recovered from
+    the first non-blind actions — recorded_pot minus reconstructed post-pot —
+    and applied as a constant offset. If the snapshots are inconsistent the
+    offset stays zero and reconstruction stands on its own.
+
+    is_aggression: true only when the player's new street contribution exceeds
+    the highest street contribution before the action. An all-in that merely
+    matches (or falls short of) the existing wager is a call, not a bet, and
+    must not count as aggression."""
+    # pass 1: contributions and uncorrected running pot
+    rows = []
     invested = defaultdict(int)
     pot = 0
     cur_street = None
+    street_max = 0
     for a in hand["actions"]:
         street = a.get("street") or "unknown"
         if street != cur_street:
             invested = defaultdict(int)
+            street_max = 0
             cur_street = street
         act = a.get("action")
         amt = a.get("amount") or 0
+        bot = a.get("bot")
         pre_pot = pot
         chips = 0
         if act in ("small_blind", "big_blind", "call"):
             chips = amt
+            new_total = invested.get(bot, 0) + chips
         elif act in ("raise", "all_in"):
-            chips = max(0, amt - invested.get(a.get("bot"), 0))
-        if a.get("bot"):
-            invested[a["bot"]] += chips
+            chips = max(0, amt - invested.get(bot, 0))
+            new_total = amt
+        else:
+            new_total = invested.get(bot, 0)
+        is_agg = act in ("raise", "all_in", "big_blind") and new_total > street_max
+        if bot:
+            invested[bot] += chips
+        street_max = max(street_max, new_total)
         pot += chips
-        rec = dict(a)
-        rec["pre_pot"] = pre_pot
-        rec["chips_in"] = chips
+        rows.append({
+            "rec": dict(a), "pre_pot_raw": pre_pot, "chips_in": chips,
+            "post_pot_raw": pot, "is_aggression": is_agg,
+        })
+    # pass 2: infer initial-pot offset from non-blind pot snapshots
+    offsets = []
+    for r in rows:
+        a = r["rec"]
+        if a.get("action") in ("small_blind", "big_blind"):
+            continue
+        snap = a.get("pot") or 0
+        if snap > 0:
+            offsets.append(snap - r["post_pot_raw"])
+        if len(offsets) >= 5:
+            break
+    offset = offsets[0] if offsets and all(o == offsets[0] for o in offsets) else 0
+    # pass 3: emit with corrected pots
+    out = []
+    for r in rows:
+        rec = r["rec"]
+        rec["pre_pot"] = r["pre_pot_raw"] + offset
+        rec["chips_in"] = r["chips_in"]
+        rec["is_aggression"] = r["is_aggression"]
         out.append(rec)
     return out
 
@@ -195,6 +237,8 @@ def bigbet_composition(hands):
                 continue
             if a["street"] in ("preflop", "unknown"):
                 continue
+            if not a.get("is_aggression"):
+                continue  # all-in calls are calls, not bets
             if is_big_bet(a["chips_in"], a["pre_pot"]) and a["bot"]:
                 bettors.add(a["bot"])
         for bot in bettors:
@@ -236,7 +280,7 @@ def sizing_by_street(hands):
         bet_this_street = set()
         for a in reconstruct_actions(h):
             st_ = a["street"]
-            if a["action"] in ("raise", "all_in") and st_ not in ("preflop", "unknown"):
+            if a["action"] in ("raise", "all_in") and st_ not in ("preflop", "unknown") and a.get("is_aggression"):
                 if st_ not in bet_this_street:
                     pre = a["pre_pot"]
                     chips = a["chips_in"]
@@ -266,7 +310,8 @@ def fold_to_bigbet(hands):
     big-bluff calibration."""
     folds = cont = 0
     for h in hands:
-        active = set(h["players"])
+        active = set(h["players"]) | {a["bot"] for a in h["actions"] if a.get("bot")}
+        active.discard(None)
         pending = set()
         cur_street = None
         for a in reconstruct_actions(h):
@@ -287,9 +332,14 @@ def fold_to_bigbet(hands):
                 pending.discard(bot)
             if act == "fold":
                 active.discard(bot)
-            elif act in ("raise", "all_in") and postflop and is_big_bet(a["chips_in"], a["pre_pot"]):
-                pending = (active - {bot}) | set()
-                pending.discard(bot)
+            elif act in ("raise", "all_in") and postflop and a.get("is_aggression"):
+                # any increase of the street wager reprices everyone still
+                # pending: big reraise starts a new pending set; a small one
+                # means remaining players no longer face a big bet at all
+                if is_big_bet(a["chips_in"], a["pre_pot"]):
+                    pending = set(active) - {bot}
+                else:
+                    pending = set()
     n = folds + cont
     return {"ftb_bigbet": folds / n if n else 0, "n": n}
 
