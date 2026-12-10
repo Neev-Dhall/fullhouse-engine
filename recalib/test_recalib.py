@@ -1,0 +1,93 @@
+"""Self-test for the recalibration pipeline: synthetic hands with known
+behavioral tendencies must produce matching measurements."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from recalib.ingest import normalize_hand
+from recalib.measure import action_frequencies, measure_all, is_scary_board
+from recalib.report import build_report
+
+
+def make_hand(actions, board=None, holes=None, showdown=True):
+    return normalize_hand(
+        players=["bot_a", "bot_b"],
+        holes=holes or {},
+        board=board or ["2c", "7d", "Jh", "4s", "9c"],
+        actions=actions,
+        winners=[{"bot_id": "bot_a", "amount": 1000}],
+        showdown=showdown,
+    )
+
+
+def act(bot, street, action, amount=0, pot=1000):
+    return {"bot": bot, "street": street, "action": action,
+            "amount": amount, "pot": pot}
+
+
+def test_action_frequencies_aggressive_bot():
+    # bot_a raises constantly, bot_b mostly calls/checks
+    hands = []
+    for _ in range(50):
+        hands.append(make_hand([
+            act("bot_a", "flop", "raise", 600),
+            act("bot_b", "flop", "call", 600),
+            act("bot_a", "turn", "raise", 800),
+            act("bot_b", "turn", "fold"),
+        ]))
+    rows = {r["bot"]: r for r in action_frequencies(hands)}
+    assert rows["bot_a"]["aggression"] == 1.0
+    assert rows["bot_b"]["raise_freq"] == 0.0
+    assert rows["bot_b"]["ftb"] == 0.5  # faced two big bets: called one, folded one
+    print("action frequencies ok")
+
+
+def test_scary_board_detection():
+    assert is_scary_board(["2h", "5h", "9h", "Jh", "3c"])   # four-flush
+    assert is_scary_board(["5c", "6d", "7h", "8s", "2c"])   # four-straight
+    assert not is_scary_board(["2c", "7d", "Jh", "4s", "9c"])
+    assert not is_scary_board(["Ah", "Kh", "Qh", "2c", "3d"])  # only 3-flush
+    print("scary board detection ok")
+
+
+def test_bigbet_composition():
+    # bettor shows down a full house every time -> 100% strong
+    hands = []
+    for _ in range(30):
+        hands.append(make_hand(
+            [act("bot_a", "river", "raise", 800, 1000),
+             act("bot_b", "river", "call", 800)],
+            board=["2c", "2d", "Jh", "Js", "9c"],
+            holes={"bot_a": ["Jd", "Jc"], "bot_b": ["2h", "3h"]},
+        ))
+    meas = measure_all(hands)
+    comp = meas["bigbet_composition"]
+    assert comp["n"] == 30
+    assert comp["overall"]["strong"] == 1.0
+    print("bigbet composition ok")
+
+
+def test_pipeline_end_to_end():
+    hands = []
+    for _ in range(20):
+        hands.append(make_hand([
+            act("bot_a", "flop", "raise", 600),
+            act("bot_b", "flop", "call", 600),
+            act("bot_a", "turn", "check"),
+            act("bot_b", "turn", "check"),
+        ]))
+    meas = measure_all(hands)
+    text, rows = build_report(meas, {"BLUFF_FREQ_HU": 0.6, "PRIOR_AGGR": 0.2,
+                                     "PRIOR_RF": 0.1, "PRIOR_FTB": 0.42})
+    assert "calibration" in text.lower()
+    print("end-to-end report ok")
+
+
+if __name__ == "__main__":
+    test_action_frequencies_aggressive_bot()
+    test_scary_board_detection()
+    test_bigbet_composition()
+    test_pipeline_end_to_end()
+    print("all recalib tests passed")
