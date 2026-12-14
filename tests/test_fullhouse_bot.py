@@ -83,6 +83,40 @@ def test_river_folds_weak_hand_to_large_bet():
     assert bot.decide(state) == {"action": "fold"}
 
 
+@pytest.mark.parametrize("cards", [["2c", "3d"], ["2c", "5d"]])
+def test_river_bluffs_low_showdown_value_heads_up(cards):
+    state = _river(cards, ["As", "8h", "Kd", "5s", "Jc"], pot=1000)
+    assert bot.decide(state) == {"action": "raise", "amount": 330}
+
+
+def test_river_keeps_showdown_value_with_second_pair():
+    state = _river(["Kh", "3s"], ["As", "8h", "Kd", "5s", "Jc"], pot=1000)
+    state["players"].append(_player(2, state="folded"))
+    assert bot.decide(state) == {"action": "check"}
+
+
+def test_river_bluff_respects_minimum_bet_and_both_stacks():
+    state = _river(["2c", "3d"], ["As", "8h", "Kd", "5s", "Jc"], pot=200)
+    assert bot.decide(state) == {"action": "raise", "amount": 100}
+    # Nominal third-pot size fits, but the minimum legal bet exceeds the cap.
+    state["players"][1]["stack"] = 600
+    assert bot.decide(state) == {"action": "check"}
+    state["players"][1]["stack"] = 9900
+    state["your_stack"] = state["players"][0]["stack"] = 600
+    assert bot.decide(state) == {"action": "check"}
+
+
+def test_no_river_bluff_multiway_or_against_calling_station():
+    state = _river(["2c", "3d"], ["As", "8h", "Kd", "5s", "Jc"])
+    state["players"].append(_player(2))
+    assert bot.decide(state) == {"action": "check"}
+    state["players"].pop()
+    state["match_action_log"] = [
+        {"bot_id": "seat-1", "hand_num": i, "action": "call"} for i in range(24)
+    ]
+    assert bot.decide(state) == {"action": "check"}
+
+
 def test_river_nuts_raises_or_bets():
     # royal flush board in hand: must put in chips when checked to or facing small bet
     state = _river(["As", "Ks"], ["Qs", "Js", "Ts", "4d", "5c"], pot=150)
