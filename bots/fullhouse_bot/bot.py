@@ -68,6 +68,8 @@ RAISE_TH = 0.74
 CBET_SIZE = 0.42
 BLUFF_FREQ_HU = 0.60
 BLUFF_FREQ_MW = 0.22
+RIVER_BLUFF_MAX_EQ = 0.40
+RIVER_BLUFF_CAP = 0.15
 THIN_RIVER_SIZE = 0.40
 
 PREFLOP_EQ = {
@@ -1464,6 +1466,16 @@ def betting(c, t0, rng, has_draw, strong_draw, category):
         value_th -= 0.02
     if c.hu_endgame:
         value_th = 0.55
+
+    # A third-pot bluff only needs one fold in four with no showdown value.
+    # Keep the same sizing as thin value, but never risk a short stack.
+    if (c.street == "river" and c.k == 1 and not sticky
+            and category <= HC_WEAKPAIR and eq < RIVER_BLUFF_MAX_EQ):
+        bluff = bet_frac(c, ONEPAIR_VAL_SIZE)
+        if (bluff["action"] == "raise"
+                and _commit_chips(c, bluff["amount"]) <= RIVER_BLUFF_CAP * c.eff_stack):
+            return bluff
+        return {"action": "check"}
 
     # one-pair pot control (before generic value betting)
     if category in (HC_WEAKPAIR, HC_TOPPAIR) and not strong_draw and not c.maniac:
